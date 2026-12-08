@@ -32,8 +32,39 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Chrome extension
-        run: pnpm run build:chrome
+
+      - name: Build Chrome extension (diagnostic)
+        shell: bash
+        run: |
+          set +e
+
+          timeout 10m pnpm run build:chrome > build.log 2>&1 &
+          BUILD_PID=$!
+
+          while ps -p "$BUILD_PID" -o stat= | grep -qv '^Z'; do
+            echo ""
+            echo "========== BUILD OUTPUT =========="
+            cat build.log
+
+            echo ""
+            echo "========== ACTIVE PROCESSES =========="
+            ps -eo pid,ppid,etime,%cpu,%mem,stat,cmd --forest \
+              | grep -E 'pnpm|node|esbuild|tsc|timeout' \
+              | grep -v grep || true
+
+            sleep 20
+          done
+
+          wait "$BUILD_PID"
+          BUILD_STATUS=$?
+
+          echo ""
+          echo "========== FINAL BUILD OUTPUT =========="
+          cat build.log
+
+          echo "Build exit code: $BUILD_STATUS"
+          exit "$BUILD_STATUS"
+
 
       - name: Package extension
         shell: bash
