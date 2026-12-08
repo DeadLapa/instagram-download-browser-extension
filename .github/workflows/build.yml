@@ -1,0 +1,65 @@
+
+name: Build Instagram Downloader (Chrome)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout PR #134
+        uses: actions/checkout@v4
+        with:
+          repository: TheKonka/instagram-download-browser-extension
+          ref: refs/pull/134/head
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Chrome extension
+        run: pnpm run build:chrome
+
+      - name: Package extension
+        shell: bash
+        run: |
+          MANIFEST=$(find . -type f -name manifest.json \
+            -not -path './node_modules/*' \
+            -not -path './.git/*' \
+            -not -path './public/*' \
+            -not -path './src/*' | head -n 1)
+
+          if [ -z "$MANIFEST" ]; then
+            echo "Chrome manifest.json not found!"
+            find . -maxdepth 4 -type f
+            exit 1
+          fi
+
+          EXT_DIR=$(dirname "$MANIFEST")
+          mkdir -p release
+
+          cd "$EXT_DIR"
+          zip -r "$GITHUB_WORKSPACE/release/instagram-downloader-chrome.zip" .
+
+      - name: Upload extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: instagram-downloader-chrome
+          path: release/instagram-downloader-chrome.zip
+          if-no-files-found: error
+          retention-days: 7
