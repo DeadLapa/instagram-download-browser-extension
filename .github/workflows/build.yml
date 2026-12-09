@@ -18,6 +18,13 @@ jobs:
           repository: TheKonka/instagram-download-browser-extension
           ref: refs/pull/134/head
 
+
+      - name: Include PR #135
+        run: |
+          git fetch origin pull/135/head:refs/remotes/origin/pr-135
+          git merge --squash refs/remotes/origin/pr-135
+
+          
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
