@@ -12,21 +12,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout PR #134
+      - name: Checkout PR #135
         uses: actions/checkout@v4
         with:
           repository: TheKonka/instagram-download-browser-extension
-          ref: refs/pull/134/head
+          ref: refs/pull/135/head
           fetch-depth: 0
 
 
-      - name: Include PR #135
+      - name: Include PR #137
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git fetch origin pull/135/head:refs/remotes/origin/pr-135
-          git merge --squash refs/remotes/origin/pr-135
+          git fetch origin pull/137/head:refs/remotes/origin/pr-137
+          git merge --squash refs/remotes/origin/pr-137
 
           
       - name: Setup pnpm
