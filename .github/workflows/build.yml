@@ -12,11 +12,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout PR #135
+      - name: Checkout PR #134
         uses: actions/checkout@v4
         with:
           repository: TheKonka/instagram-download-browser-extension
-          ref: refs/pull/135/head
+          ref: refs/pull/134/head
           fetch-depth: 0
 
 
@@ -25,8 +25,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git fetch origin pull/137/head:refs/remotes/origin/pr-137
-          git merge --squash refs/remotes/origin/pr-137
+          git fetch origin pull/135/head:refs/remotes/origin/pr-135
+          git merge --squash refs/remotes/origin/pr-135
 
           
       - name: Setup pnpm
@@ -49,6 +49,152 @@ jobs:
           tail -n 8 esbuild.config.mjs
           
       
+      - name: Patch Chrome downloads
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          # 1. Add downloads permission to Chrome manifest
+          manifest_path = Path("src/manifest.chrome.json")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+          permissions = manifest.setdefault("permissions", [])
+          if "downloads" not in permissions:
+              permissions.append("downloads")
+
+          manifest_path.write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8"
+          )
+
+          # 2. Replace content-script fetch with a message to background
+          fn_path = Path("src/content/utils/fn.ts")
+          fn = fn_path.read_text(encoding="utf-8")
+
+          function_start = fn.index(
+              "export async function downloadResource(params: DownloadParams)"
+          )
+          start = fn.index("    fetch(url, {", function_start)
+
+          end_marker = "        .catch((e) => console.error(e));"
+          end = fn.index(end_marker, start) + len(end_marker)
+
+          replacement = r'''    const parsedUrl = new URL(url);
+              const pathname = parsedUrl.pathname;
+
+              let extension = pathname.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase();
+
+              // Instagram video CDN URLs commonly contain /f2/ and have no file extension.
+              if (!extension) {
+                  extension = pathname.includes('/f2/') ? 'mp4' : 'jpg';
+              }
+
+              const { setting_format_replace_jpeg_with_jpg } = storageCache.settings;
+              if (setting_format_replace_jpeg_with_jpg && extension === 'jpeg') {
+                  extension = 'jpg';
+              }
+
+              const safeFilename = `${filename}.${extension}`.replace(/[<>:"\/\\|?*]/g, '_');
+
+              try {
+                  const result = await chrome.runtime.sendMessage({
+                      type: 'download_url',
+                      data: {
+                          url,
+                          filename: safeFilename,
+                      },
+                  });
+
+                  if (result?.error) {
+                      console.error('Background download failed:', result.error);
+                  } else {
+                      console.log('Download started:', result?.downloadId);
+                  }
+              } catch (error) {
+                  console.error('Failed to request background download:', error);
+              }'''
+
+          fn = fn[:start] + replacement + fn[end:]
+          fn_path.write_text(fn, encoding="utf-8")
+
+          # 3. Add the download handler to the Chrome background script
+          bg_path = Path("src/background/chrome.ts")
+          bg = bg_path.read_text(encoding="utf-8")
+
+          old_listener = """chrome.runtime.onMessage.addListener((message, sender) => {
+              console.log(message, sender);
+              const { type, data } = message;
+              if (type === MESSAGE_OPEN_URL) {
+                  chrome.tabs.create({ url: data, index: sender.tab!.index + 1 });
+              }
+              return false;
+          });"""
+
+          new_listener = """chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+              console.log(message, sender);
+              const { type, data } = message;
+
+              if (type === MESSAGE_OPEN_URL) {
+                  chrome.tabs.create({ url: data, index: sender.tab!.index + 1 });
+                  return false;
+              }
+
+              if (type === 'download_url') {
+                  (async () => {
+                      try {
+                          const parsedUrl = new URL(data.url);
+                          const host = parsedUrl.hostname;
+
+                          const allowedHost =
+                              /(^|\\.)cdninstagram\\.com$/i.test(host) ||
+                              /(^|\\.)fbcdn\\.net$/i.test(host);
+
+                          if (parsedUrl.protocol !== 'https:' || !allowedHost) {
+                              throw new Error('Unsupported download URL: ' + host);
+                          }
+
+                          const filename = String(data.filename)
+                              .replace(/[<>:"/\\\\|?*]/g, '_');
+
+                          const downloadId = await chrome.downloads.download({
+                              url: parsedUrl.href,
+                              filename,
+                              conflictAction: 'uniquify',
+                              saveAs: false,
+                          });
+
+                          sendResponse({ downloadId });
+                      } catch (error) {
+                          sendResponse({
+                              error: error instanceof Error ? error.message : String(error),
+                          });
+                      }
+                  })();
+
+                  return true;
+              }
+
+              return false;
+          });"""
+
+          if old_listener not in bg:
+              raise SystemExit("ERROR: Could not find the expected background message listener.")
+
+          bg = bg.replace(old_listener, new_listener, 1)
+          bg_path.write_text(bg, encoding="utf-8")
+
+          print("Download patch applied successfully.")
+          print("Added downloads permission.")
+          print("Updated content download handler.")
+          print("Updated background download handler.")
+          PY
+
+          echo "========== PATCH VERIFICATION =========="
+          grep -n "download_url" src/content/utils/fn.ts src/background/chrome.ts
+          grep -n '"downloads"' src/manifest.chrome.json
+
       - name: Build Chrome extension
         run: pnpm run build:chrome
 
