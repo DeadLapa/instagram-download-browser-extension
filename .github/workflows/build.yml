@@ -17,6 +17,7 @@ jobs:
         with:
           repository: TheKonka/instagram-download-browser-extension
           ref: refs/pull/134/head
+          fetch-depth: 0
 
 
       - name: Include PR #135
